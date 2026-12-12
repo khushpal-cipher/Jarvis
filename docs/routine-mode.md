@@ -95,3 +95,21 @@ Jarvis must never lock you out of your own computer:
 - 7 am routine: same, with the task "Go exercise".
 - Call apps put a block off by 10 minutes. They don't cancel it.
 - Saying "done" isn't checked.
+
+## Rebuilding on a fresh Mac
+
+The installed app (`/Applications/Jarvis.app`) and the routines (`~/Jarvis/Data/routines.json`) don't need this
+folder. To change the code again:
+
+```sh
+git clone git@github.com:khushpal-cipher/Jarvis.git && cd Jarvis
+git config core.hooksPath .githooks
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y   # Rust, once
+source ~/.cargo/env
+cargo install tauri-cli --version "^2" --locked                         # once, for the release bundle
+cd showcase/tauri/sidecar && npm ci && node test/routines.test.mjs
+cd .. && ./build.sh dev      # quick debug build: ./src-tauri/target/debug/jarvis
+./build.sh                   # release: src-tauri/target/release/bundle/macos/Jarvis.app → drag to Applications
+```
+
+Quit Jarvis before replacing it in Applications. Skip in-app updates: they install the stock Jarvis without routines.
