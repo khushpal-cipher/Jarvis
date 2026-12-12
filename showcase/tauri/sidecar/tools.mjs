@@ -15,6 +15,7 @@ import { linuxSession, seesPointer } from './platform.mjs';
 import { addCommitment, forgetFact, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
+import { addRoutine, removeRoutine, routinesText } from './routines.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
 
 /** Tools slow enough to want a spoken beat first ("One sec."). In a Live call they also don't block it: she says the
@@ -255,7 +256,7 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Jarvis isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, rememberAllow = true, jobs = null, skills = null }) {
+export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Jarvis isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, rememberAllow = true, jobs = null, skills = null, routines = null }) {
   // Relative paths (and run_command) start in workdir: ~/Jarvis for the chat, its own folder for an agent.
   // fileDir: where the file tools' relative paths and run_command start instead, when set (the chat's second brain,
   // secondbrain.mjs), so `grep x _context/…` finds the same notes read_file does. Its read-only folders still hold.
@@ -1165,6 +1166,34 @@ A drawing stays until the user clears it or the window changes; your next drawin
       name: 'list_jobs', description: 'List the scheduled jobs: when each runs next, how often, and its last run.',
       parameters: z.object({}),
       execute: async () => jobsText(fmtWhen) || 'No scheduled jobs.',
+    }] : []),
+    ...(routines ? [{
+      name: 'add_routine',
+      description: `Set up a routine: at a time of day Jarvis covers ${userName}'s screen and sends them off to do something ("every day at 10 pm block me so I wash the dishes and get ready for bed", "7 am: go exercise"). at: 24-hour HH:mm. repeat: daily (default), weekdays, weekends or days like "mon,wed,fri". blockMin: how long the screen stays covered (10 if they don't say). windowMin: how long you keep nudging after that (60). passes: how many times a run lets them through for a good reason (2).`,
+      parameters: z.object({ task: z.string().min(1).max(120), at: z.string(), repeat: z.string().optional(), blockMin: z.number().optional(), windowMin: z.number().optional(), passes: z.number().optional() }),
+      execute: async (args) => { const r = await addRoutine(args); routines.changed(); return `Routine ${r.id} set: ${r.task} at ${r.at}, ${r.repeat}; first ${fmtWhen(r.next)}.`; },
+    }, {
+      name: 'list_routines', description: 'List the routines: when each comes next, its settings, and how the last one went.',
+      parameters: z.object({}),
+      execute: async () => routinesText(fmtWhen) || 'No routines.',
+    }, {
+      name: 'remove_routine', description: 'Delete a routine for good, when they ask to stop it.',
+      parameters: z.object({ id: z.string() }),
+      execute: async ({ id }) => { const r = await removeRoutine(id); if (!r) throw new Error(`No routine ${id}.`); routines.changed(); return `Removed the routine "${r.task}".`; },
+    }, {
+      name: 'routine_done', description: `The routine running now is done: ${userName} says they did it ("done", "dishes are washed"). Takes their word for it.`,
+      parameters: z.object({}),
+      execute: async () => routines.event('done'),
+    }, {
+      name: 'routine_pass',
+      description: `Let ${userName} through the routine's cover for 15 minutes, only for a really important reason (a deadline, something broken, someone waiting on them, a meeting about to start). Never for "one more video", "just checking something" or a vague reason.`,
+      parameters: z.object({ why: z.string().max(200) }),
+      execute: async ({ why }) => routines.event('pass', why),
+    }, {
+      name: 'routine_deny',
+      description: 'Say no to a request to get through the routine\'s cover. text: one short line for the cover, in character: playful, never scolding.',
+      parameters: z.object({ text: z.string().max(200) }),
+      execute: async ({ text }) => routines.event('deny', text),
     }] : []),
     ...(skills ? [{
       name: 'use_skill',

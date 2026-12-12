@@ -11,6 +11,9 @@
   if (Jarvis.ink) { Jarvis.ink.send = send; Jarvis.ink.invoke = (cmd, args) => invoke(cmd, args).catch(() => {}); }
   // The agents' corner (agent-home.js): Stop, Allow, file tiles and Open folder go to the sidecar.
   if (Jarvis.agentHome) Jarvis.agentHome.send = send;
+  // Routine mode's cover (routine.js): Done, the reason for a pass and the emergency exit go to the sidecar.
+  if (Jarvis.routine) { Jarvis.routine.send = send; Jarvis.routine.typing = typing; }
+  const covered = () => !!Jarvis.routine?.active;
   window.__jarvisClick = (x, y) => Jarvis.ink?.click(x, y);
 
   window.__jarvisSafe = (s) => Jarvis.setSafe?.(s);
@@ -36,12 +39,12 @@
     Jarvis.ink?.ptr(x, y);
     Jarvis.askBar?.ptr(x, y);
     const h = Jarvis.ptr(x, y, t);
-    setHot(h && !handsBusy && !Jarvis.game);
+    setHot((h || covered()) && !handsBusy && !Jarvis.game);
   };
   // The shell only sends the cursor when it moves, but what's under a resting cursor can change (an Allow button
   // grows into place there while a reply is spoken): look again a few times a second, or a click on it goes to the
   // app below until the mouse moves. Linux sends its click areas on a timer of its own (below).
-  if (!LINUX) setInterval(() => { if (cursor && window.Jarvis?.ptr) setHot(Jarvis.ptr(cursor[0], cursor[1]) && !handsBusy && !Jarvis.game); }, 120);
+  if (!LINUX) setInterval(() => { if (cursor && window.Jarvis?.ptr) setHot((Jarvis.ptr(cursor[0], cursor[1]) || covered()) && !handsBusy && !Jarvis.game); }, 120);
   // macOS: a fullscreen game is in front (fullscreen.rs). It holds the cursor, so every click is its own and the
   // Sidekick stops following the cursor (agent.js).
   window.__jarvisGame = (on) => { if (!window.Jarvis) return; Jarvis.game = !!on; if (on) setHot(false); };
@@ -54,6 +57,7 @@
     setInterval(() => {
       if (!window.Jarvis?.hitTest) return;
       const rects = [];
+      if (Jarvis.routine?.active) rects.push(0, 0, Math.ceil(innerWidth), Math.ceil(innerHeight)); // the cover takes every click
       const grown = (r) => rects.push(Math.floor(r[0]) - 8, Math.floor(r[1]) - 8, Math.ceil(r[2]) + 16, Math.ceil(r[3]) + 16);
       for (const r of Jarvis.inkRects?.() ?? []) grown(r);
       const card = Jarvis.panelRect?.();
@@ -538,6 +542,8 @@
       if (Jarvis.notch) { Jarvis.notch.name = NAMES[m.look] ?? NAMES.jarvis; Jarvis.notch.look = m.look; }
       return;
     }
+    // Takes clicks at once, not when the cursor next moves.
+    if (m.kind === 'routine') { Jarvis.routine?.handle(m); setHot(covered() && !handsBusy && !Jarvis.game); return; }
     if (!getAgent()) return;
     if (m.kind === 'agents') {
       // A launch flies out of the visible Jarvis (or from the cursor); the hatch, when there is one, wins.

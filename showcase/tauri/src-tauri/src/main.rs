@@ -980,7 +980,7 @@ fn starts_interaction(msg: &Value) -> bool {
     let kind = msg.get("kind").and_then(Value::as_str);
     let ty = |k: &str| msg.get(k).and_then(Value::as_str);
     match kind {
-        Some("summon" | "say" | "ask" | "list") => true,
+        Some("summon" | "say" | "ask" | "list" | "routine") => true,
         Some("voice") => ty("type") == Some("state") && ty("state") == Some("listening"),
         Some("agent") => msg.pointer("/e/type").and_then(Value::as_str) == Some("start"),
         _ => false,

@@ -42,7 +42,7 @@ bed"). That's a new tool, `add_routine`, next to `remember_commitment`. `list_ro
 | State | What you see |
 |---|---|
 | `block` | A card covers every screen: the task, a countdown and two buttons: **Done**, **I need the laptop**. Clicks don't reach the apps below. |
-| `pass` | The laptop is yours. The sidekick reminds you once halfway through. When the pass ends you go back to `block`. |
+| `pass` | The laptop is yours. When the pass ends you go back to `block`. |
 | `nag` | No cover. The sidekick nudges you every 5 minutes (`[remind]`, in character, like focus mode). |
 | `done` / `missed` | Nothing until the next run. `missed` is logged so the morning briefing can mention it. |
 
@@ -55,9 +55,9 @@ The check runs in two layers, cheap one first:
 1. **Rules, with no model call.** Jarvis reads the window in front (`frontData()`, the same check focus mode uses). If
    it is a call or a screen share (`zoom.us`, `Microsoft Teams`, `meet.google.com`, `FaceTime`, `Slack` huddle,
    `Discord` voice), the block is **put off by 10 minutes** and checked again. It isn't skipped. Nobody gets cut off
-   mid-meeting. The list is editable, like `config.distractions`.
+   mid-meeting. The list is `CALL_APPS` in `routines.mjs`.
 2. **The model reads your reason.** Pressing **I need the laptop** asks "Why?" (typed or spoken). The reason, the
-   routine, the front window and how many passes are left go to the model. It answers `allow` or `deny` with
+   routine, the front window and how many passes are left go to the model. It calls `routine_pass` or `routine_deny` with
    one line, in character:
    - allow: real deadlines, outages, someone waiting on you, a meeting starting. You get a 15-minute pass.
    - deny: "just one more video", "checking something", vague reasons, or anything with a distraction in
@@ -68,8 +68,8 @@ The check runs in two layers, cheap one first:
 
 Jarvis must never lock you out of your own computer:
 
-- **Emergency key:** hold `Esc` for 3 seconds on the card. It ends the run, is logged as `overridden`, and Jarvis
-  teases you about it the next morning. It needs no model, network or sidecar.
+- **Emergency exit:** hold the button in the cover's corner for 3 seconds. It ends the run, is logged as `overridden`, and Jarvis
+  teases you about it the next morning. It needs no model or network.
 - The card ends **on its own** at `block.until`, timed in the page itself. If the sidecar crashes, the cover
   still goes away.
 - Quit from the menu bar or tray always works.
@@ -83,10 +83,10 @@ Jarvis must never lock you out of your own computer:
 | `sidecar/routines.mjs` (new) | Load and save `routines.json`. Add, list, remove. A pure `step(run, event, now)` → `{ run, effect }` for the state machine above, plus the call-app rule. No I/O in `step`, so it is easy to test. |
 | `sidecar/test/routines.test.mjs` (new) | `step` through every arrow in the diagram, waking past the window, passes running out, call apps putting it off. |
 | `sidecar/sidekick.mjs` | One timer that sleeps until the next routine or state change (like `scheduleReminders`). It sends `{ type: 'ui', msg: { kind: 'routine', … } }` to show or hide the card, `enqueue`s the nudges and the allow/deny prompt, and adds an `activeRoutine` line to the system prompt, like `focusLine()`. |
-| `sidecar/tools.mjs` | `add_routine`, `list_routines`, `remove_routine`, `routine_done`, `routine_pass` (reason). |
+| `sidecar/tools.mjs` | `add_routine`, `list_routines`, `remove_routine`, `routine_done`, `routine_pass`, `routine_deny`. |
 | `sidecar/activity.mjs` | Panel lines for the new tools. |
 | `jarvis/host.js` | Routes `kind: 'routine'` (next to `kind: 'list'`). The block card: full-screen, `set_hot(true)` while it's up, the Esc-hold override, and its own end timer. |
-| `src-tauri` | Probably nothing: the overlay is already always on top, over fullscreen apps, and takes clicks when hot. On Linux the card reports itself as a hit rect (`set_hit_rects`). |
+| `src-tauri` | `routine` joins `starts_interaction`, so the cover opens on the screen with the cursor. Otherwise nothing: the overlay is already always on top, over fullscreen apps, and takes clicks when hot. On Linux the card reports itself as a hit rect (`set_hit_rects`). |
 | `safety.mjs` | Nothing: routines don't touch files, commands, URLs or other apps. |
 
 ## Defaults to confirm

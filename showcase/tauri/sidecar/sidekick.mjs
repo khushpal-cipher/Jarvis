@@ -2,7 +2,7 @@
 // Talks to the Tauri shell over stdio, one JSON object per line. stdout is the protocol, so all
 // logging goes to stderr. Auth is GG Coder's ~/.gg/auth.json, shared with the app and CLI.
 //
-// in:  {type:'menu', id} {type:'answer', id, text} {type:'ui_ready'}
+// in:  {type:'menu', id} {type:'answer', id, text} {type:'ui_ready'} {type:'routine', ev, reason}
 // out: {type:'menu', items} {type:'ui', msg} {type:'overlays', ids}
 import { CONFIG_PATH, DATA_DIR, JARVIS_DIR } from './datadir.mjs';
 import { Agent } from '@kenkaiiii/gg-agent';
@@ -71,6 +71,7 @@ import { guardTools } from './loopguard.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, setExtraSkillsDir, skillIndex } from './skills.mjs';
 import { accountNames, brainLayout, brainName, checkForm, checkSecondBrain, createBrain, desktopBrainDir, KEYS as BRAIN_KEYS, layoutFound, makeDesktopBrain, migrateBrain, resolveBrain, secondBrainBlock } from './secondbrain.mjs';
 import { getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, removeJob, takeDueJobs, updateJob } from './jobs.mjs';
+import { activeRoutine, inCall, nextRoutineWake, routineEvent, tickRoutines } from './routines.mjs';
 import { z } from 'zod';
 
 console.log = console.info = (...a) => console.error(...a);
@@ -695,6 +696,7 @@ const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn 
   workdir: WORKDIR, fileDir: brainDir, readOnly: rawDirs,
   pointScale: () => pointScale(config.model ?? ''),
   jobs: { changed: () => { scheduleJobs(); panel(); }, run: (id) => runJob(getJob(id), { now: true }) },
+  routines: { changed: () => scheduleRoutines(), event: (ev, text) => routineFromChat(ev, text) },
   skills: { changed: () => panel(), used: (s) => { skillsUsed.add(s.slug); } },
   // web_search's side search runs on the chat's own Anthropic sign-in; other providers use the keyless engines.
   sideSearch: async () => {
@@ -873,7 +875,7 @@ const livePrompt = (context = '', { live = false } = {}) => {
   if (!live) lastFactIds = facts.map((f) => f.id);
   const open = commitmentsText(), done = doneTodayText(), working = agents.liveText(), scheduled = jobsText(fmtWhen), learned = skillIndex(), linked = mcp.liveText();
   const turn = `Live state (current as of this moment):
-${frontNow ? `${frontNow}\n` : ''}${focusLine()}${crewLine()}${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it). Seeing the screen is not affected: take_screenshot and read_window only look, so use them whenever you're asked what's on screen`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}
+${frontNow ? `${frontNow}\n` : ''}${focusLine()}${routineLine()}${crewLine()}${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it). Seeing the screen is not affected: take_screenshot and read_window only look, so use them whenever you're asked what's on screen`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}
 ${live ? LIVE_VOICE_LINE() : VOICE_OK ? `- Voice: ${!config.voice ? 'off' : voiceReady() ? `on; ${HOTKEYS_OK ? `${userName} holds ${talkWords()} to talk` : `${userName} presses the key they bound to ${BIND.talk} to start talking and again to send (a pause sends too)`}${config.autoListen ? (config.listenEvery ? `. Auto-listen is on for every reply: after each spoken reply the mic opens by itself for ${listenSecs()} seconds, so they can just keep talking` : '. Auto-listen is on: when your reply to a spoken question ends with a question, the mic opens by itself for their answer') : ''}${!WAKE_OK ? '. There is no wake word on this computer: to talk they use the talk keys' : ''}${WAKE_OK && config.wakeWord ? `. Wake word is on: ${userName} can also say "Hey ${wakeName(config)}" to start talking hands-free, and what they say right after it is the request (a request that still starts with "Hey ${wakeName(config)}" is them waking you, not calling you by another name: never correct it)${config.wakeName ? ` (they chose "${config.wakeName}" as the wake word; your own name is unchanged)` : ''}` : ''}` : `on, but the speech model isn't downloaded yet (${voiceModel.status === 'downloading' ? 'downloading now' : `the Listening page in ${PANEL}`})`}.` : ''}
 - Shortcuts: ${HOTKEYS_OK ? `${keys().write ? `type a question to you: a quick tap of ${writeWords()} (press both and let go), which opens a text field beside the cursor (Enter sends, Shift+Enter adds a line, Esc or another tap closes it)` : `the tap that opens a text field to type a question is turned off (the Ask button in ${PANEL} still opens it; the Shortcuts page there turns the tap back on)`}; show or hide you ${keyWords(keys().summon)}` : `on this Wayland desktop no app can have global shortcuts, so ${userName} binds keys to these commands in their desktop's keyboard settings: ${BIND.summon} (show or hide you), ${BIND.ask} (ask you), ${BIND.list} (the list), ${BIND.talk} (talk) and ${BIND.panel} (the panel)`}${SNAP_OK ? `; ask about an area ${keyWords(keys().snap)}` : ''}${CIRCLE_OK ? `; ${circleHow()}` : ''}${HOTKEYS_OK ? `; show the list ${keyWords(keys().list)}` : ''}.${HANDS_OK ? '' : ' Asking about an area, reading app windows, finding things on screen by their words and working other apps need the Jarvis app, which isn\'t running here; draw there with x, y from a screenshot.'}`;
   const memory = `${open ? `Open commitments:\n${open}` : 'No open commitments.'}${done ? `\nDone today (ticked off on the list or by you; still shown struck through until midnight):\n${done}` : ''}
@@ -2066,6 +2068,71 @@ async function focusTick() {
     enqueue(`(System, not ${userName}: they're in a focus block${b.task ? ` on ${b.task}` : ''} with ${left} min left, but have been on ${r.nudge} for a bit. Nudge them back playfully in one short sentence, in character: teasing, never scolding. Start with the [remind] tag.)`);
   } else if (r.nudge) b.nudgedAt = 0;
 }
+// ---------- routines (routines.mjs, docs/routine-mode.md) ----------
+// At its time a routine covers the screen (host.js → routine.js) until they've done it, a pass lets them through, or
+// the block ends and nudging takes over. A call in front puts the cover off. The cover only talks to this code; what
+// counts as a good reason to get through is the model's call (routine_pass / routine_deny).
+function routineLine() {
+  const r = activeRoutine();
+  if (!r) return '';
+  return `- Routine running: "${r.task}" (${r.state.phase === 'block' ? 'the screen is covered' : r.state.phase === 'pass' ? 'on a pass' : 'cover off, nudging'}), ${r.state.passes} pass${r.state.passes === 1 ? '' : 'es'} left, ends ${fmtWhen(r.state.ends)}. When they say they did it, call routine_done.\n`;
+}
+const showRoutine = (r) => ui(r?.state?.phase === 'block'
+  ? { kind: 'routine', on: true, task: r.task, until: r.state.until, passes: r.state.passes }
+  : { kind: 'routine', on: false });
+async function routineTick() {
+  for (const { routine: r, effect } of await tickRoutines()) {
+    logLine('routine', { effect });
+    if (effect === 'block' && inCall(await frontData())) {
+      const p = await routineEvent('call');
+      if (p?.effect === 'postponed') { say(`You're on a call. I'll be back in 10 minutes about: ${r.task}.`, 'concerned'); continue; }
+    }
+    showRoutine(effect === 'block' ? r : null);
+    if (effect === 'block') ui({ kind: 'agent', e: { type: 'emote', action: 'remind' } });
+    else if ((effect === 'unblock' || effect === 'nag') && !onboarding) {
+      const left = Math.max(1, Math.round((r.state.ends - Date.now()) / 60_000));
+      if (busy) continue; // the next nudge comes round in a few minutes
+      enqueue(`(System, not ${userName}: their routine "${r.task}" isn't done yet${effect === 'unblock' ? '; the screen cover just came off' : ''}, ${left} min left of it. Nudge them to go and do it now in one short sentence, in character: teasing, never scolding. Start with the [remind] tag. If they say it's done, call routine_done.)`);
+    }
+  }
+}
+let routineTimer = null;
+function scheduleRoutines() {
+  clearTimeout(routineTimer);
+  const next = nextRoutineWake();
+  const wait = next == null ? 60_000 : Math.max(250, Math.min(next - Date.now(), 60_000));
+  routineTimer = setTimeout(async () => { await routineTick().catch((e) => console.error('routines', e)); scheduleRoutines(); }, wait);
+}
+scheduleRoutines();
+// From the cover: Done, the emergency exit, or "I need the laptop" with their reason (the model decides).
+async function routineFromCover(m) {
+  if (m.ev === 'done' || m.ev === 'override') {
+    const r = await routineEvent(m.ev);
+    if (!r?.effect) return;
+    logLine('routine', { effect: r.effect });
+    showRoutine(null); scheduleRoutines();
+    say(m.ev === 'done' ? 'Nice. Done for today.' : 'Cover off. I saw that, though.', m.ev === 'done' ? 'happy' : 'concerned');
+  } else if (m.ev === 'ask') {
+    const r = activeRoutine();
+    if (r?.state?.phase !== 'block') return;
+    const reason = String(m.reason ?? '').trim().slice(0, 300);
+    if (r.state.passes <= 0 || !reason) return ui({ kind: 'routine', note: r.state.passes <= 0 ? 'No passes left tonight. Go do it.' : 'Tell me why first.' });
+    const front = await frontData();
+    enqueue(`(System, not ${userName}: the routine "${r.task}" is covering their screen and they ask to get through. Their reason: "${reason}". In front: ${front ? `${front.app}${front.title ? ` — ${front.title}` : ''}${front.url ? ` (${front.url})` : ''}` : 'unknown'}. ${r.state.passes} pass${r.state.passes === 1 ? '' : 'es'} left. Decide: call routine_pass only if it's really important (a deadline, something broken, someone waiting on them), otherwise routine_deny with one short playful line. Call exactly one of them, then say one short sentence.)`, { interrupt: true });
+  }
+}
+// The chat's tools: routine_done, routine_pass (allowed) and routine_deny (a line for the cover).
+async function routineFromChat(ev, text) {
+  if (ev === 'deny') { ui({ kind: 'routine', note: String(text ?? '').slice(0, 200) }); return 'Told them no on the cover.'; }
+  const r = await routineEvent(ev);
+  if (!r) return 'No routine is running.';
+  logLine('routine', { effect: r.effect });
+  if (r.effect === 'no-passes') { ui({ kind: 'routine', note: 'No passes left tonight. Go do it.' }); return 'No passes left: they stay covered.'; }
+  if (!r.effect) return ev === 'pass' ? 'The screen isn\'t covered right now.' : 'Nothing changed.';
+  showRoutine(null); scheduleRoutines();
+  return ev === 'done' ? `Routine "${r.routine.task}" done.` : `Let through until ${fmtWhen(r.routine.state.until)}; the cover comes back then.`;
+}
+
 // ---------- memory sync (sync.mjs) ----------
 // With a sync folder set: a pass every minute, and a few seconds after a change here. A pass merges the other
 // computers' files into memory (only if nothing changed here meanwhile) and writes this computer's file.
@@ -2988,7 +3055,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     addServer({ label: m.label.slice(0, 200), baseUrl: m.baseUrl.slice(0, 500), key: typeof m.key === 'string' ? m.key.trim().slice(0, 1000) : '', images: m.images === true }).catch((e) => console.error('add server', e));
   } else if ((m.type === 'panel_fishkey' || m.type === 'panel_geminikey') && typeof m.key === 'string') voiceKeyLogin({ provider: m.type === 'panel_geminikey' ? 'gemini' : 'fish', given: m.key.slice(0, 1000), note: panelNote }).catch((e) => console.error('voice key', e));
   else if (m.type === 'answer') { pending.get(m.id)?.(m.text ?? null); pending.delete(m.id); }
+  else if (m.type === 'routine') routineFromCover(m).catch((e) => console.error('routine', e));
   else if (m.type === 'ui_ready') {
+    showRoutine(activeRoutine()); // a restart mid-block: the cover comes back for the time left
     retired.then((notes) => { if (notes.length) { retired = Promise.resolve([]); say(`${notes.join(' ')} Do it on the Model page in ${PANEL}.`, 'concerned'); } });
     ui({ kind: 'sound', on: config.sound });
     notchUi();
